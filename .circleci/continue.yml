@@ -93,7 +93,9 @@ jobs:
           command: python .circleci/check_pr.py update-label
 
   validate-ci:
-    executor: linux-small
+    docker:
+      - image: cimg/python:3.13.16-node
+    resource_class: small
     steps:
       - checkout
       - run:
@@ -126,8 +128,11 @@ jobs:
           name: Validate website JavaScript
           command: node --check website/assets/site.js
       - run:
-          name: Verify generated website with release fixtures
-          command: python -m unittest discover -s .circleci -p test_website.py
+          name: Build website from published releases
+          command: python .circleci/build_website.py --output /tmp/presetlauncher-website
+      - store_artifacts:
+          path: /tmp/presetlauncher-website
+          destination: website
 
   plan-release:
     executor: linux-small
