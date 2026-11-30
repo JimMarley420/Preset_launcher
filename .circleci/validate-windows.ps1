@@ -23,7 +23,8 @@ $mapping = Get-Content Installer/architectures.json -Raw | ConvertFrom-Json
 $compilerDirectory = Join-Path (Get-Location).Path 'artifacts/inno-compiler'
 $phaseEvidence = 'artifacts/windows-phases'
 if ($Phase -eq 'PrepareCompiler') {
-    & ./Installer/build.ps1 -Phase PrepareCompiler -UsePinnedCompiler -CompilerDirectory $compilerDirectory
+    $compilerArchive = Join-Path (Get-Location).Path 'artifacts/inno-cache/innosetup.exe'
+    & ./Installer/build.ps1 -Phase PrepareCompiler -UsePinnedCompiler -CompilerDirectory $compilerDirectory -CompilerArchive $compilerArchive
     return
 }
 if ($Phase -eq 'Evidence') {
