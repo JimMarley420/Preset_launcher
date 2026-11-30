@@ -4,13 +4,17 @@ param(
     [switch]$PublishOnly,
     [switch]$UsePinnedCompiler,
     [ValidateSet('Build', 'PrepareCompiler', 'Compile')][string]$Phase = 'Build',
-    [string]$CompilerDirectory
+    [string]$CompilerDirectory,
+    [string]$CompilerArchive
 )
 $ErrorActionPreference = 'Stop'
 if ($Phase -ne 'Build' -and (-not $UsePinnedCompiler -or -not $CompilerDirectory -or $PublishOnly)) {
     throw 'Compiler phases require -UsePinnedCompiler and -CompilerDirectory.'
 }
 if ($Phase -eq 'Build' -and $CompilerDirectory) { throw '-CompilerDirectory is only for compiler phases.' }
+if ($CompilerArchive -and ($Phase -ne 'PrepareCompiler' -or -not $UsePinnedCompiler)) {
+    throw '-CompilerArchive requires the pinned PrepareCompiler phase.'
+}
 $root = Split-Path $PSScriptRoot -Parent
 $mapping = Get-Content (Join-Path $PSScriptRoot architectures.json) -Raw | ConvertFrom-Json
 $targets = if ($Architecture -eq 'all') { $mapping.PSObject.Properties.Name } else { $Architecture.ToLowerInvariant() }
@@ -22,7 +26,7 @@ if (-not $PublishOnly) {
         if ($preparePinned) {
             $temp = Join-Path $env:TEMP "presetlauncher-inno-$([guid]::NewGuid())"
             New-Item -ItemType Directory $temp | Out-Null
-            $download = Join-Path $temp 'innosetup-6.7.1.exe'
+            $download = if ($CompilerArchive) { $CompilerArchive } else { Join-Path $temp 'innosetup-6.7.1.exe' }
         }
         $targetCompiler = if ($CompilerDirectory) { $CompilerDirectory } else { Join-Path $temp 'compiler' }
         $compiler = Join-Path $targetCompiler 'ISCC.exe'
@@ -40,8 +44,14 @@ Push-Location $root
 try {
     if ($preparePinned) {
         $timer = [Diagnostics.Stopwatch]::StartNew()
-        curl.exe -fsSL --connect-timeout 20 --max-time 90 --retry 2 --retry-max-time 120 https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe -o $download
-        if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ine
+        if (Test-Path -LiteralPath $download -PathType Leaf) {
+            Write-Host 'Using cached pinned Inno Setup archive'
+        } else {
+            New-Item -ItemType Directory -Force (Split-Path -Parent $download) | Out-Null
+            curl.exe -fsSL --connect-timeout 20 --max-time 90 --retry 2 --retry-max-time 120 https://github.com/jrsoftware/issrc/releases/download/is-6_7_1/innosetup-6.7.1.exe -o $download
+            if ($LASTEXITCODE -ne 0) { throw 'Pinned Inno Setup download failed' }
+        }
+        if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ine
             '4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0') { throw 'Pinned Inno Setup download verification failed' }
         $process = Start-Process $download -ArgumentList ('/PORTABLE=1 /VERYSILENT /SUPPRESSMSGBOXES /CURRENTUSER /NORESTART /DIR="{0}"' -f $targetCompiler) -WindowStyle Hidden -Wait -PassThru
         if ($process.ExitCode -ne 0 -or -not (Test-Path $compiler -PathType Leaf)) { throw 'Pinned Inno Setup installation failed' }
