@@ -92,7 +92,7 @@ jobs:
           name: Validate update policy label
           command: python .circleci/check_pr.py update-label
 
-  plan-release:
+  validate-ci:
     docker:
       - image: cimg/python:3.13.16-node
     resource_class: small
@@ -104,18 +104,43 @@ jobs:
       - run:
           name: Validate pinned update signing public key
           command: python .circleci/sign_update.py check-key
-      - run:
-          name: Calculate version and update policy
-          command: python .circleci/release.py plan
+
+  validate-worker:
+    docker:
+      - image: cimg/python:3.13.16-node
+    resource_class: small
+    steps:
+      - checkout
       - run:
           name: Validate GitHub label Worker
           command: |
             node --version
             node --check tools/auto-labeler/worker.mjs
             node --test tools/auto-labeler/worker.test.mjs
+
+  validate-website:
+    docker:
+      - image: cimg/python:3.13.16-node
+    resource_class: small
+    steps:
+      - checkout
       - run:
           name: Validate website JavaScript
           command: node --check website/assets/site.js
+      - run:
+          name: Build website from published releases
+          command: python .circleci/build_website.py --output /tmp/presetlauncher-website
+      - store_artifacts:
+          path: /tmp/presetlauncher-website
+          destination: website
+
+  plan-release:
+    executor: linux-small
+    steps:
+      - checkout
+      - run:
+          name: Calculate version and update policy
+          command: python .circleci/release.py plan
       - persist_to_workspace:
           root: .
           paths:
@@ -194,6 +219,9 @@ jobs:
                 path: artifacts/test-results
                 destination: test-reports
 
+            - restore_cache:
+                keys:
+                  - v1-inno-archive-windows-main-{{ checksum "Installer/build.ps1" }}
             - run:
                 name: Prepare pinned Inno Setup compiler
                 command: '& .circleci/validate-windows.ps1 -Phase PrepareCompiler'
@@ -246,6 +274,10 @@ jobs:
                 steps:
                   - save-nuget-cache
                   - save-sdk-cache
+                  - save_cache:
+                      key: v1-inno-archive-windows-{{ .Branch }}-{{ checksum "Installer/build.ps1" }}
+                      paths:
+                        - artifacts/inno-cache
 
             - persist_to_workspace:
                 root: .
@@ -311,6 +343,9 @@ workflows:
     jobs:
       - validate-pr-title
       - validate-update-label
+      - validate-ci
+      - validate-worker
+      - validate-website
       - plan-release:
           requires:
             - validate-pr-title
@@ -318,6 +353,9 @@ workflows:
           runner: << pipeline.parameters.validation-executor >>
           requires:
             - plan-release
+            - validate-ci
+            - validate-worker
+            - validate-website
       - evidence-gate:
           name: dependency-audit
           gate: dependency-audit
